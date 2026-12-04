@@ -1,9 +1,15 @@
 import https from 'https';
 import { getDb } from './firebase.service.js';
 
-const MODEL = 'claude-sonnet-5';
-// Caché de prompt: escribir cuesta 1.25x la entrada (TTL 5 min), leer 0.1x.
-const PRICING = { inputPerMTok: 2.00, outputPerMTok: 10.00, cacheWritePerMTok: 2.50, cacheReadPerMTok: 0.20 };
+// Bot y resúmenes en Haiku 5.5 desde el 4/12/2026: en 50 mensajes reales
+// comparados (scripts/eval-modelo.mjs, juez a ciegas) ganó 35-13 a Sonnet 5,
+// con menos errores graves y ~15x menos costo.
+const MODEL = 'claude-haiku-5-5';
+// US$ por millón de tokens. Caché: escribir 1.25x la entrada (TTL 5 min) o 2x
+// (TTL 1 h); leer 0.1x.
+const PRICES = { 'claude-haiku-5-5': [0.10, 0.50], 'claude-sonnet-5': [2.00, 10.00] };
+const [IN, OUT] = PRICES[MODEL];
+const PRICING = { inputPerMTok: IN, outputPerMTok: OUT, cacheWritePerMTok: IN * 1.25, cacheWrite1hPerMTok: IN * 2, cacheReadPerMTok: IN * 0.1 };
 
 // Sonnet 5 puede anteponer bloques `thinking` al texto: leer content[0].text
 // a ciegas devuelve undefined y deja al cliente sin respuesta (incidente
@@ -39,10 +45,12 @@ export function extractReply(response) {
 function logUsage(usage, type) {
   if (!usage?.input_tokens && !usage?.cache_read_input_tokens) return;
   const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+  const cacheWrite1h = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0;
   const cacheRead = usage.cache_read_input_tokens ?? 0;
   const costUSD =
     (usage.input_tokens / 1e6) * PRICING.inputPerMTok +
-    (cacheWrite / 1e6) * PRICING.cacheWritePerMTok +
+    ((cacheWrite - cacheWrite1h) / 1e6) * PRICING.cacheWritePerMTok +
+    (cacheWrite1h / 1e6) * PRICING.cacheWrite1hPerMTok +
     (cacheRead / 1e6) * PRICING.cacheReadPerMTok +
     (usage.output_tokens / 1e6) * PRICING.outputPerMTok;
   getDb().collection('bot-linea126_usage_logs').add({
@@ -50,6 +58,7 @@ function logUsage(usage, type) {
     model: MODEL,
     inputTokens: usage.input_tokens, // sólo la parte NO cacheada
     cacheWriteTokens: cacheWrite,
+    cacheWrite1hTokens: cacheWrite1h,
     cacheReadTokens: cacheRead,
     outputTokens: usage.output_tokens,
     costUSD: Math.round(costUSD * 1e6) / 1e6,
@@ -225,7 +234,9 @@ Podés combinar varias etiquetas si aplica.`;
   // Caché de prompt: todo lo de arriba es igual para todos los contactos y va
   // en un bloque cacheado (~10% del costo); lo que depende del contacto va
   // aparte, al final. No meter nada variable en el primer bloque.
-  const blocks = [{ type: 'text', text: prompt, cache_control: { type: 'ephemeral' } }];
+  // TTL de 1 h: entre pasajero y pasajero suelen pasar más de 5 min y con el
+  // TTL por defecto el bloque (~27k tokens) se reescribía casi en cada mensaje.
+  const blocks = [{ type: 'text', text: prompt, cache_control: { type: 'ephemeral', ttl: '1h' } }];
   if (novedades) {
     blocks.push({ type: 'text', text: `--- NOVEDADES VIGENTES (desvíos, cortes, paros, avisos de la empresa) ---\n${novedades}\n\nIMPORTANTE — NOVEDADES: Son avisos cargados por la línea y tienen prioridad sobre los recorridos y horarios habituales. Si la consulta del pasajero (recorrido, parada, horario, cómo llegar) se ve afectada por alguna, avisale primero de la novedad y después respondé.` });
   }
