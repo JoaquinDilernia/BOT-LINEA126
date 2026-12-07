@@ -270,7 +270,7 @@ async function processIncomingMessageInternal(msg) {
       imageData,
       tarifario,
       recorridos,
-      reclamos: { internos: compactInternos(internos), categoriasSinInterno: reclamosConfig.categoriasSinInterno },
+      reclamos: { internos: compactInternos(internos), categoriasSinInterno: reclamosConfig.categoriasSinInterno, categoriasGraves: reclamosConfig.categoriasGraves },
       novedades,
     });
   } catch (err) {

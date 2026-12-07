@@ -86,14 +86,32 @@ export const CATEGORIAS_PROMPT = 'demora|mal_trato|manejo_peligroso|unidad_mal_e
 // puede atribuir a una unidad ni a un chofer. `internos` es la flota cargada
 // en el panel, compactada ("1-120, 130"); vacía = todavía no la cargaron y
 // sólo se exige que el pasajero dé un número.
-function buildReclamoInstructions(businessName, { internos = '', categoriasSinInterno = ['objeto_perdido', 'otro'] } = {}) {
+const LABEL_CATEGORIA = {
+  demora: 'demora o falta de frecuencia', mal_trato: 'mal trato', manejo_peligroso: 'manejo peligroso',
+  unidad_mal_estado: 'unidad en mal estado', cobro_indebido: 'cobro indebido', objeto_perdido: 'objeto perdido',
+  no_realizo_parada: 'no realizó la parada', accidente: 'accidente o seguridad', otro: 'otro',
+};
+
+// Un reclamo tiene UNA categoría, y de ella sale si es grave (bandeja del panel,
+// respuesta a mano) o común (respuesta automática). Si el pasajero cuenta varios
+// problemas y uno es grave, tiene que ganar el grave: si no, un "me cobraron dos
+// veces y el chofer me insultó" quedaba como cobro indebido → común (pasó en prod).
+export function buildPrioridadGraves(categoriasGraves = ['mal_trato', 'manejo_peligroso', 'accidente']) {
+  const graves = categoriasGraves.filter((c) => LABEL_CATEGORIA[c]);
+  if (!graves.length) return '';
+  const lista = graves.map((c) => `${c} (${LABEL_CATEGORIA[c]})`).join(', ');
+  return `
+VARIOS MOTIVOS EN UN MISMO RECLAMO: Si el pasajero cuenta más de un problema y alguno es de estas categorías GRAVES — ${lista} —, la categoría del reclamo es SIEMPRE la grave (si hay más de una grave, la más seria: accidente > manejo peligroso > mal trato), y los demás problemas van en la descripción. Ejemplo: "me cobraron dos veces y el chofer me gritó" → mal_trato, no cobro_indebido. Prestá atención a lo que cuenta aunque no lo nombre así: insultos, gritos, burlas, discriminación, amenazas o maltrato físico del chofer = mal_trato; usar el celular o auriculares manejando, exceso de velocidad, frenadas bruscas, arrancar con la puerta abierta o con gente bajando, pasar en rojo, picadas = manejo_peligroso; choques, caídas o lesionados dentro o al subir/bajar = accidente. En el título poné primero lo grave.`;
+}
+
+function buildReclamoInstructions(businessName, { internos = '', categoriasSinInterno = ['objeto_perdido', 'otro'], categoriasGraves } = {}) {
   const flota = internos
     ? `Números de interno VÁLIDOS de la flota: ${internos}. Si el pasajero da un número que no está en esta lista, decile con amabilidad que ese interno no figura en la flota de la línea y pedile que lo revise — NO registres el reclamo con un interno que no está en la lista.`
     : 'Todavía no hay una lista de internos cargada: alcanza con que el pasajero dé un número.';
   return `
 IMPORTANTE — RECLAMOS: Cuando un pasajero reporta un reclamo (demora o falta de frecuencia, mal trato, manejo peligroso, accidente, unidad en mal estado, cobro indebido, no realizó la parada) o un objeto perdido, conversá primero para juntar un título breve y una descripción clara. NUNCA preguntes de qué línea o servicio se trata — este canal es exclusivamente de ${businessName}, ya se sabe. Para un reclamo sobre un viaje, preguntá SIEMPRE el lugar (parada, calle o zona), el horario aproximado y el ramal (letra del cartel: A, B, C o D; si dice E o F, son los expresos que ahora se llaman C y D) — sin esos datos no se puede identificar el viaje ni al chofer.
 NÚMERO DE INTERNO — OBLIGATORIO: Para tomar un reclamo necesitás SÍ O SÍ el número de interno del colectivo (el número que está pintado en el frente, en los laterales, atrás y adentro cerca del chofer). Pedilo siempre. Si el pasajero no lo sabe, explicale dónde lo puede ver y que sin ese número no podemos registrar el reclamo; no lo registres sin interno. La única excepción son estas categorías, donde el interno es opcional: ${categoriasSinInterno.join(', ')}.
-${flota}
+${flota}${buildPrioridadGraves(categoriasGraves)}
 EMAIL — OBLIGATORIO: La respuesta al reclamo se le manda al pasajero por mail, así que necesitás SÍ O SÍ su email para registrarlo (en todas las categorías). Si en los datos del cliente ya figura un Email, preguntale si se lo mandamos a ese y usalo si confirma. Si no, pedíselo. Si el que da no parece un mail válido (le falta la @ o el dominio), pedile que lo revise. No registres el reclamo sin email.
 Para un objeto perdido, priorizá una descripción clara del objeto y dónde/cuándo viajaba el pasajero. Si el pasajero menciona el legajo o el nombre del chofer, incluilo en la descripción. Antes o junto con el marcador, avisale EXPLÍCITAMENTE en tu texto que le estás registrando el reclamo en el sistema — nunca lo hagas en silencio. Recién ahí, en una línea separada (invisible para el cliente), agregá:
 [CREAR_RECLAMO:{"titulo":"...","descripcion":"...","prioridad":"baja|media|alta|urgente","categoria":"${CATEGORIAS_PROMPT}","interno":"36","ramal":"A","lugar":"Av. Crovara y Cristianía","hora":"18:30","email":"pasajero@gmail.com"}]
